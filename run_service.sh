@@ -11,8 +11,9 @@
 #   * RENDER_RESTART_AFTER_JOBS — proactively recycle after N renders, while the
 #     queue is idle, so each batch starts on a clean process (model reloads
 #     once, ~1-2 min).
-#   * RENDER_WATCHDOG_HARD_RESTART — reactively exit if a render hangs past the
-#     hard limit, so a wedge can't strand the queue.
+#   * RENDER_WATCHDOG_HARD_RESTART — reactively exit if a render runs past
+#     RENDER_HARD_LIMIT_S. That limit is OFF by default (renders take as long as
+#     they need), so this only matters if you set RENDER_HARD_LIMIT_S yourself.
 #
 # Run THIS instead of bare uvicorn:  ./run_service.sh
 # Stop for good with Ctrl-C (the loop exits on SIGINT).
@@ -22,7 +23,9 @@ cd "$(dirname "$0")"
 # Recycle after this many renders (each name = 1 render). 0 disables. The Django
 # batch is 10 names/run, so 10 lines each batch up with a fresh process.
 export RENDER_RESTART_AFTER_JOBS="${RENDER_RESTART_AFTER_JOBS:-10}"
-# Also bail out if a single render hangs past the watchdog's hard limit.
+# No time limit on a render by default: let it finish however long it takes.
+export RENDER_HARD_LIMIT_S="${RENDER_HARD_LIMIT_S:-0}"
+# Only used if RENDER_HARD_LIMIT_S > 0: exit so this loop respawns a clean worker.
 export RENDER_WATCHDOG_HARD_RESTART="${RENDER_WATCHDOG_HARD_RESTART:-1}"
 
 HOST="${HOST:-127.0.0.1}"
@@ -48,7 +51,7 @@ trap 'echo "[run_service] stopping."; exit 0' INT TERM
 
 while true; do
   echo "[run_service] starting uvicorn on ${HOST}:${PORT} " \
-       "(recycle after ${RENDER_RESTART_AFTER_JOBS} jobs, hard-restart-on-hang=${RENDER_WATCHDOG_HARD_RESTART})…"
+       "(recycle after ${RENDER_RESTART_AFTER_JOBS} jobs, render time limit=${RENDER_HARD_LIMIT_S}s (0 = none))…"
   "$PYBIN" service.app:app --host "$HOST" --port "$PORT" --workers 1
   code=$?
   echo "[run_service] service exited (${code}); respawning in 2s…"

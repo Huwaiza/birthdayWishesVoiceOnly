@@ -78,11 +78,14 @@ DEFAULT_INFER_STEP = int(os.environ.get("RENDER_INFER_STEP", "60"))
 # model call with no built-in timeout. If one hangs (model deadlock, resource
 # exhaustion) the worker is wedged forever and every queued job behind it
 # starves — the caller just polls "running" until it times out. The watchdog
-# bounds that: any job rendering longer than RENDER_HARD_LIMIT_S is force-failed
-# so the caller gets a clean error and can retry / self-heal. Normal renders are
-# ~8-9 min; the 25-min default leaves generous headroom for a slow (not hung)
-# render to still finish on its own.
-RENDER_HARD_LIMIT_S = float(os.environ.get("RENDER_HARD_LIMIT_S", "1500"))
+# can bound that: any job rendering longer than RENDER_HARD_LIMIT_S is
+# force-failed so the caller gets a clean error.
+#
+# OFF by default (0): on a loaded machine a render can legitimately take well
+# over an hour (we've seen ~100s per diffusion step), and killing it throws all
+# that work away. A render is allowed to take as long as it needs. Set
+# RENDER_HARD_LIMIT_S to a positive number of seconds to opt back in.
+RENDER_HARD_LIMIT_S = float(os.environ.get("RENDER_HARD_LIMIT_S", "0"))
 _WATCHDOG_INTERVAL_S = float(os.environ.get("RENDER_WATCHDOG_INTERVAL_S", "10"))
 # The wedged worker THREAD can't be killed in-process. Set this (only when the
 # service runs under a process supervisor that restarts it) to also exit on a
@@ -371,6 +374,8 @@ def _watchdog_sweep(now: float) -> list[str]:
     RENDER_HARD_LIMIT_S. Returns the ids it failed. Kept free of sleeping and
     threads so the policy is unit-testable in isolation."""
     wedged: list[str] = []
+    if RENDER_HARD_LIMIT_S <= 0:      # disabled: renders run to completion
+        return wedged
     with _JOBS_LOCK:
         for job in _JOBS.values():
             if (job.status == "running" and job.render_started_at is not None
@@ -410,8 +415,10 @@ def _log_memory_guards() -> None:
     soft = (f"soft reload every {RENDER_SOFT_RELOAD_AFTER_JOBS} jobs"
             if RENDER_SOFT_RELOAD_AFTER_JOBS > 0 else "soft reload: OFF")
     print(f"[service] memory guards — per-job release: ON; {soft}; "
-          f"process {hard}; hang restart: "
-          f"{'ON' if _WATCHDOG_HARD_RESTART else 'OFF'}")
+          f"process {hard}; render time limit: "
+          f"{f'{RENDER_HARD_LIMIT_S:.0f}s' if RENDER_HARD_LIMIT_S > 0 else 'none'}; "
+          f"hang restart: "
+          f"{'ON' if _WATCHDOG_HARD_RESTART and RENDER_HARD_LIMIT_S > 0 else 'OFF'}")
     if RENDER_RESTART_AFTER_JOBS <= 0 and RENDER_SOFT_RELOAD_AFTER_JOBS <= 0:
         print("[service] WARNING: no periodic reset is active — memory pressure "
               "will accumulate across renders. Run ./run_service.sh, or set "

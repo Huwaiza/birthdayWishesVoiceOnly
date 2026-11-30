@@ -182,6 +182,22 @@ def test_watchdog_leaves_a_fresh_render_running(svc, monkeypatch):
     assert module._JOBS["fresh1"].status == "running"
 
 
+def test_watchdog_is_off_by_default_so_long_renders_finish(svc, monkeypatch):
+    """With no limit set (the default), even a render that has been going for
+    hours is left alone: renders may take as long as they need."""
+    client, module = svc
+    monkeypatch.setattr(module, "RENDER_HARD_LIMIT_S", 0.0)
+
+    job = module.Job(job_id="slow1", name="Slow", voice=None, duration=1.0,
+                     status="running")
+    job.render_started_at = time.time() - 6 * 3600.0
+    with module._JOBS_LOCK:
+        module._JOBS[job.job_id] = job
+
+    assert module._watchdog_sweep(time.time()) == []
+    assert module._JOBS["slow1"].status == "running"
+
+
 def test_free_render_memory_is_safe_to_call(svc):
     """The between-jobs memory release must never raise (torch may be absent)."""
     client, module = svc
